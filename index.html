@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DjibStage</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#0c2630;font:16px/1.5 system-ui,sans-serif}
+.w{max-width:460px;margin:auto;padding:16px}
+header{background:#073b49;color:#fff;border-radius:16px;padding:20px;border-bottom:4px solid #f2b441}h1{margin:0}h1 span{color:#f2b441}
+.c{background:#fff;border:1px solid #d3e1e5;border-radius:12px;padding:16px;margin-top:14px;overflow-wrap:anywhere}
+label{display:block;font-weight:600;font-size:14px;margin:10px 0 4px}
+input,select,button{font:inherit;width:100%;padding:11px;border-radius:9px;border:1px solid #c3d5da;background:#fff;color:inherit}
+button{background:#076b7d;color:#fff;border:0;font-weight:600;margin-top:12px}button.s{background:#e1f1f3;color:#0c2630}
+#msg:not(:empty){background:#fff0cf;color:#6b4200;padding:10px;border-radius:9px;margin-top:14px}
+</style></head><body><div class="w">
+<header><h1>Djib<span>Stage</span></h1>Stages et emplois à Djibouti</header>
+<div id="msg" role="status"></div><main id="m"><div class="c">Chargement…</div></main></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const say=t=>$("msg").textContent=t||"";
+if(!window.supabase){$("m").innerHTML="";say("Connexion Internet impossible. Rechargez la page.");throw 0}
+const db=supabase.createClient("https://qabbfadqecmtmywcsogr.supabase.co","sb_publishable_o2Kpq0a4G3galraJbaq8jA_2aDRW3JK");
+let mode="login";
+const roles={etudiant:"Élève ou étudiant",entreprise:"Entreprise",etablissement:"Établissement",admin:"Administrateur"};
+async function show(){
+  const {data:{session}}=await db.auth.getSession();
+  return session?home(session.user):form();
+}
+async function form(){
+  const up=mode==="signup";
+  let et=[];
+  if(up){const r=await db.from("etablissements").select("id,nom").order("nom");et=r.data||[];if(r.error)say(r.error.message)}
+  $("m").innerHTML=`<form class="c" id="f"><h2>${up?"Créer un compte":"Se connecter"}</h2>
+  ${up?`<label for="role">Je suis</label><select id="role"><option value="etudiant">Élève ou étudiant</option><option value="entreprise">Entreprise</option><option value="etablissement">Établissement</option></select>
+  <label for="nom">Nom</label><input id="nom" required>
+  <div id="be"><label for="et">Établissement</label><select id="et"><option value="">Choisir plus tard</option>${et.map(e=>`<option value="${e.id}">${esc(e.nom)}</option>`).join("")}</select></div>`:""}
+  <label for="em">E-mail</label><input id="em" type="email" required autocomplete="email">
+  <label for="pw">Mot de passe</label><input id="pw" type="password" required minlength="8" autocomplete="${up?"new":"current"}-password">
+  <button>${up?"S'inscrire":"Se connecter"}</button>
+  <button type="button" class="s" id="sw">${up?"J'ai déjà un compte":"Créer un compte"}</button></form>`;
+  $("sw").onclick=()=>{mode=up?"login":"signup";say();form()};
+  if(up)$("role").onchange=()=>$("be").hidden=$("role").value==="entreprise";
+  $("f").onsubmit=async e=>{e.preventDefault();say("Patientez…");
+    const email=$("em").value,password=$("pw").value;
+    const {data,error}=up?await db.auth.signUp({email,password,options:{emailRedirectTo:location.href.split("#")[0],
+      data:{role:$("role").value,nom:$("nom").value,etablissement_id:$("role").value==="entreprise"?"":$("et").value}}})
+      :await db.auth.signInWithPassword({email,password});
+    if(error)return say("Erreur : "+error.message);
+    if(!data.session){mode="login";form();return say("Ouvrez l'e-mail de confirmation, puis connectez-vous.")}
+    say();show()};
+}
+async function home(user){
+  let {data:p,error}=await db.from("profils").select("*").eq("id",user.id).single();
+  if(error){say("Erreur : "+error.message);p={role:"",nom:""}}
+  const meta=user.user_metadata||{};
+  // Première connexion : compléter les informations choisies à l'inscription
+  if(meta.etablissement_id&&!p.etablissement_id&&["etudiant","etablissement"].includes(p.role))
+    await db.from("profils").update({etablissement_id:+meta.etablissement_id}).eq("id",user.id);
+  if(p.role==="entreprise")
+    await db.from("entreprises").upsert({id:user.id,nom:p.nom||"Entreprise"},{onConflict:"id",ignoreDuplicates:true});
+  $("m").innerHTML=`<div class="c"><h2>Bienvenue ${esc(p.nom||user.email)}</h2><p>Compte : <b>${roles[p.role]||"inconnu"}</b></p>
+  <p>${p.valide?"Compte validé.":"En attente de validation par l'administrateur."}</p><button class="s" id="out">Se déconnecter</button></div><div id="adm"></div>`;
+  $("out").onclick=async()=>{await db.auth.signOut();say();form()};
+  if(p.role==="admin")admin();
+}
+async function admin(){
+  const [a,b]=await Promise.all([db.from("etablissements").select("*").order("nom"),
+    db.from("profils").select("id,nom,role").eq("valide",false)]);
+  if(a.error||b.error)say("Erreur : "+(a.error||b.error).message);
+  $("adm").innerHTML=`<form class="c" id="fe"><h3>Établissements</h3>${(a.data||[]).map(e=>`<div>${esc(e.nom)} (${esc(e.type)})</div>`).join("")||"Aucun."}
+  <label for="ne">Nom</label><input id="ne" required><label for="ty">Type</label><select id="ty"><option>Lycée</option><option>Université</option><option>Institut</option><option>Centre de formation</option></select><button>Ajouter</button></form>
+  <div class="c"><h3>Comptes à valider</h3>${(b.data||[]).map(u=>`<div><b>${esc(u.nom)}</b> (${roles[u.role]})<button data-id="${u.id}">Valider</button></div>`).join("")||"Aucun."}</div>`;
+  $("fe").onsubmit=async e=>{e.preventDefault();const {error}=await db.from("etablissements").insert({nom:$("ne").value.trim(),type:$("ty").value});say(error?"Erreur : "+error.message:"Établissement ajouté.");admin()};
+  $("adm").querySelectorAll("[data-id]").forEach(x=>x.onclick=async()=>{const {error}=await db.from("profils").update({valide:true}).eq("id",x.dataset.id);say(error?"Erreur : "+error.message:"Compte validé.");admin()});
+}
+show();
+</script></body></html>
