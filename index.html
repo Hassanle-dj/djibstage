@@ -16,7 +16,7 @@ button{background:#076b7d;color:#fff;border:0;font-weight:600;margin-top:12px}bu
 <script>
 const $=i=>document.getElementById(i);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const say=t=>$("msg").textContent=t||"";
+const say=t=>{$("msg").textContent=t||"";if(t)$("msg").scrollIntoView({block:"nearest"})};
 if(!window.supabase){$("m").innerHTML="";say("Connexion Internet impossible. Rechargez la page.");throw 0}
 const db=supabase.createClient("https://qabbfadqecmtmywcsogr.supabase.co","sb_publishable_o2Kpq0a4G3galraJbaq8jA_2aDRW3JK");
 let mode="login";
@@ -58,11 +58,12 @@ async function home(user){
   if(p.role==="entreprise")
     await db.from("entreprises").upsert({id:user.id,nom:p.nom||"Entreprise"},{onConflict:"id",ignoreDuplicates:true});
   $("m").innerHTML=`<div class="c"><h2>Bienvenue ${esc(p.nom||user.email)}</h2><p>Compte : <b>${roles[p.role]||"inconnu"}</b></p>
-  <p>${p.valide?"Compte validé.":"En attente de validation par l'administrateur."}</p><button class="s" id="out">Se déconnecter</button></div><div id="off"></div><div id="adm"></div>`;
+  <p>${p.valide?"Compte validé.":"En attente de validation par l'administrateur."}</p><button class="s" id="out">Se déconnecter</button></div><div id="off"></div><div id="cand"></div><div id="adm"></div>`;
   $("out").onclick=async()=>{await db.auth.signOut();say();form()};
   if(p.role==="admin"){admin();moderer()}
-  if(p.role==="etudiant")liste();
-  if(p.role==="entreprise"&&p.valide)publier(user.id);
+  if(p.role==="etudiant")liste(user.id);
+  if(p.role==="etablissement"&&p.valide)suivi("Suivi des élèves et étudiants",false);
+  if(p.role==="entreprise"&&p.valide){publier(user.id);suivi("Candidatures reçues",true)}
 }
 async function admin(){
   const [a,b]=await Promise.all([db.from("etablissements").select("*").order("nom"),
@@ -80,10 +81,42 @@ const ETATS={en_attente:"En attente de validation",acceptee:"En ligne",rejetee:"
 const opts=a=>a.map(x=>`<option>${x}</option>`).join("");
 const carte=(o,plus="")=>`<div class="c"><b>${esc(o.titre)}</b><div>${esc(o.entreprises?.nom)} · ${esc(o.ville)}</div><small>${esc(o.type)} · ${esc(o.filiere)} · ${esc(o.niveau)}</small><p>${esc(o.description)}</p>${plus}</div>`;
 const lire=()=>db.from("offres").select("*,entreprises(nom)").order("cree_le",{ascending:false});
-async function liste(){
-  const {data,error}=await lire().eq("statut","acceptee");
+const REP={en_attente:"En attente",acceptee:"Acceptée",refusee:"Refusée"};
+async function liste(uid){
+  const [o,c]=await Promise.all([lire().eq("statut","acceptee"),
+    db.from("candidatures").select("*,offres(titre)").eq("etudiant_id",uid).order("cree_le",{ascending:false})]);
+  if(o.error||c.error)return say("Erreur : "+(o.error||c.error).message);
+  const deja=new Set(c.data.map(x=>x.offre_id));
+  $("off").innerHTML=`<h2>Offres disponibles</h2>`+(o.data.map(x=>carte(x,deja.has(x.id)?"<b>Candidature envoyée</b>":`<button data-p="${x.id}">Postuler</button>`)).join("")||`<div class="c">Aucune offre pour le moment.</div>`);
+  $("cand").innerHTML=`<h2>Mes candidatures</h2>`+(c.data.map(x=>`<div class="c"><b>${esc(x.offres?.titre||"Offre retirée")}</b><div>${REP[x.statut]}</div></div>`).join("")||`<div class="c">Aucune candidature.</div>`);
+  $("off").querySelectorAll("[data-p]").forEach(x=>x.onclick=()=>postuler(uid,+x.dataset.p,x,()=>liste(uid)));
+}
+function postuler(uid,offre,bouton,fini){
+  const f=document.createElement("form");
+  f.innerHTML=`<label>CV (PDF, 2 Mo maximum)<input type="file" accept="application/pdf" required></label><label>Lettre de motivation<textarea rows="5" required></textarea></label><button>Envoyer ma candidature</button>`;
+  bouton.replaceWith(f);
+  f.onsubmit=async e=>{e.preventDefault();
+    const cv=f.querySelector("input").files[0],btn=f.querySelector("button");
+    if(cv.type!=="application/pdf"||cv.size>2097152)return say("Choisissez un fichier PDF de 2 Mo maximum.");
+    btn.disabled=true;say("Envoi en cours…");
+    const chemin=`${uid}/${offre}-${Date.now()}.pdf`;
+    const up=await db.storage.from("cv").upload(chemin,cv,{contentType:"application/pdf"});
+    if(up.error){btn.disabled=false;return say("Erreur CV : "+up.error.message)}
+    const {error}=await db.from("candidatures").insert({offre_id:offre,lettre:f.querySelector("textarea").value.trim(),cv_path:chemin});
+    if(error){await db.storage.from("cv").remove([chemin]);btn.disabled=false;return say("Erreur : "+error.message)}
+    say("Candidature envoyée.");fini()};
+}
+async function suivi(titre,entreprise){
+  const {data,error}=await db.from("candidatures").select("*,offres(titre),profils(nom)").order("cree_le",{ascending:false});
   if(error)return say("Erreur : "+error.message);
-  $("off").innerHTML=`<h2>Offres disponibles</h2>`+(data.map(o=>carte(o)).join("")||`<div class="c">Aucune offre pour le moment.</div>`);
+  $("cand").innerHTML=`<h2>${titre}</h2>`+(data.map(c=>`<div class="c"><b>${esc(c.profils?.nom)}</b><div>${esc(c.offres?.titre)} · ${REP[c.statut]}</div>${entreprise?`<p>${esc(c.lettre)}</p><button class="s" data-cv="${esc(c.cv_path)}">Voir le CV</button><button data-c="${c.id}" data-s="acceptee">Accepter</button><button class="s" data-c="${c.id}" data-s="refusee">Refuser</button>`:""}</div>`).join("")||`<div class="c">Aucune candidature.</div>`);
+  $("cand").querySelectorAll("[data-cv]").forEach(x=>x.onclick=async()=>{
+    const {data,error}=await db.storage.from("cv").createSignedUrl(x.dataset.cv,300);
+    if(error)return say("Erreur CV : "+error.message);
+    const a=document.createElement("a");a.href=data.signedUrl;a.target="_blank";a.rel="noopener";a.textContent="Ouvrir le CV (lien valable 5 minutes)";x.replaceWith(a)});
+  $("cand").querySelectorAll("[data-c]").forEach(x=>x.onclick=async()=>{
+    const {error}=await db.from("candidatures").update({statut:x.dataset.s}).eq("id",x.dataset.c);
+    say(error?"Erreur : "+error.message:"Décision enregistrée.");suivi(titre,entreprise)});
 }
 async function publier(uid){
   $("off").innerHTML=`<form class="c" id="fo"><h3>Publier une offre</h3>
