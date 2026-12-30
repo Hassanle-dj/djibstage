@@ -6,7 +6,7 @@
 header{background:#073b49;color:#fff;border-radius:16px;padding:20px;border-bottom:4px solid #f2b441}h1{margin:0}h1 span{color:#f2b441}
 .c{background:#fff;border:1px solid #d3e1e5;border-radius:12px;padding:16px;margin-top:14px;overflow-wrap:anywhere}
 label{display:block;font-weight:600;font-size:14px;margin:10px 0 4px}
-input,select,button{font:inherit;width:100%;padding:11px;border-radius:9px;border:1px solid #c3d5da;background:#fff;color:inherit}
+input,select,textarea,button{font:inherit;width:100%;padding:11px;border-radius:9px;border:1px solid #c3d5da;background:#fff;color:inherit}
 button{background:#076b7d;color:#fff;border:0;font-weight:600;margin-top:12px}button.s{background:#e1f1f3;color:#0c2630}
 #msg:not(:empty){background:#fff0cf;color:#6b4200;padding:10px;border-radius:9px;margin-top:14px}
 </style></head><body><div class="w">
@@ -58,9 +58,11 @@ async function home(user){
   if(p.role==="entreprise")
     await db.from("entreprises").upsert({id:user.id,nom:p.nom||"Entreprise"},{onConflict:"id",ignoreDuplicates:true});
   $("m").innerHTML=`<div class="c"><h2>Bienvenue ${esc(p.nom||user.email)}</h2><p>Compte : <b>${roles[p.role]||"inconnu"}</b></p>
-  <p>${p.valide?"Compte validé.":"En attente de validation par l'administrateur."}</p><button class="s" id="out">Se déconnecter</button></div><div id="adm"></div>`;
+  <p>${p.valide?"Compte validé.":"En attente de validation par l'administrateur."}</p><button class="s" id="out">Se déconnecter</button></div><div id="off"></div><div id="adm"></div>`;
   $("out").onclick=async()=>{await db.auth.signOut();say();form()};
-  if(p.role==="admin")admin();
+  if(p.role==="admin"){admin();moderer()}
+  if(p.role==="etudiant")liste();
+  if(p.role==="entreprise"&&p.valide)publier(user.id);
 }
 async function admin(){
   const [a,b]=await Promise.all([db.from("etablissements").select("*").order("nom"),
@@ -71,6 +73,37 @@ async function admin(){
   <div class="c"><h3>Comptes à valider</h3>${(b.data||[]).map(u=>`<div><b>${esc(u.nom)}</b> (${roles[u.role]})<button data-id="${u.id}">Valider</button></div>`).join("")||"Aucun."}</div>`;
   $("fe").onsubmit=async e=>{e.preventDefault();const {error}=await db.from("etablissements").insert({nom:$("ne").value.trim(),type:$("ty").value});say(error?"Erreur : "+error.message:"Établissement ajouté.");admin()};
   $("adm").querySelectorAll("[data-id]").forEach(x=>x.onclick=async()=>{const {error}=await db.from("profils").update({valide:true}).eq("id",x.dataset.id);say(error?"Erreur : "+error.message:"Compte validé.");admin()});
+}
+const FIL=["Toutes filières","Géomatique","Informatique","Médecine","Droit","Économie","Gestion","Commerce","Comptabilité","Logistique","Ingénierie","Environnement","Autre"];
+const NIV=["Lycée","Formation professionnelle","Université"];
+const ETATS={en_attente:"En attente de validation",acceptee:"En ligne",rejetee:"Rejetée"};
+const opts=a=>a.map(x=>`<option>${x}</option>`).join("");
+const carte=(o,plus="")=>`<div class="c"><b>${esc(o.titre)}</b><div>${esc(o.entreprises?.nom)} · ${esc(o.ville)}</div><small>${esc(o.type)} · ${esc(o.filiere)} · ${esc(o.niveau)}</small><p>${esc(o.description)}</p>${plus}</div>`;
+const lire=()=>db.from("offres").select("*,entreprises(nom)").order("cree_le",{ascending:false});
+async function liste(){
+  const {data,error}=await lire().eq("statut","acceptee");
+  if(error)return say("Erreur : "+error.message);
+  $("off").innerHTML=`<h2>Offres disponibles</h2>`+(data.map(o=>carte(o)).join("")||`<div class="c">Aucune offre pour le moment.</div>`);
+}
+async function publier(uid){
+  $("off").innerHTML=`<form class="c" id="fo"><h3>Publier une offre</h3>
+  <label for="ti">Titre</label><input id="ti" required><label for="vi">Ville</label><input id="vi" required>
+  <label for="tp">Type</label><select id="tp"><option>Stage</option><option>Emploi</option></select>
+  <label for="fi">Filière</label><select id="fi">${opts(FIL)}</select><label for="nv">Niveau</label><select id="nv">${opts(NIV)}</select>
+  <label for="de">Description</label><textarea id="de" rows="4" required></textarea><button>Envoyer pour validation</button></form><div id="mes"></div>`;
+  const mes=async()=>{const {data,error}=await lire().eq("entreprise_id",uid);
+    if(error)return say("Erreur : "+error.message);
+    $("mes").innerHTML=`<h2>Mes offres</h2>`+(data.map(o=>carte(o,`<b>${ETATS[o.statut]}</b>`)).join("")||`<div class="c">Aucune offre.</div>`)};
+  $("fo").onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector("button");b.disabled=true;
+    const {error}=await db.from("offres").insert({entreprise_id:uid,titre:$("ti").value.trim(),ville:$("vi").value.trim(),type:$("tp").value,filiere:$("fi").value,niveau:$("nv").value,description:$("de").value.trim()});
+    b.disabled=false;say(error?"Erreur : "+error.message:"Offre envoyée à l'administrateur.");if(!error){f.reset();mes()}};
+  mes();
+}
+async function moderer(){
+  const {data,error}=await lire().eq("statut","en_attente");
+  if(error)return say("Erreur : "+error.message);
+  $("off").innerHTML=`<h2>Offres à valider</h2>`+(data.map(o=>carte(o,`<button data-o="${o.id}" data-s="acceptee">Valider</button><button class="s" data-o="${o.id}" data-s="rejetee">Rejeter</button>`)).join("")||`<div class="c">Aucune offre à valider.</div>`);
+  $("off").querySelectorAll("[data-o]").forEach(x=>x.onclick=async()=>{const {error}=await db.from("offres").update({statut:x.dataset.s}).eq("id",x.dataset.o);say(error?"Erreur : "+error.message:"Décision enregistrée.");moderer()});
 }
 show();
 </script></body></html>
