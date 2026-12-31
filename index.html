@@ -18,11 +18,13 @@ const $=i=>document.getElementById(i);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const say=t=>{$("msg").textContent=t||"";if(t)$("msg").scrollIntoView({block:"nearest"})};
 if(!window.supabase){$("m").innerHTML="";say("Connexion Internet impossible. Rechargez la page.");throw 0}
+const recup=location.hash.includes("type=recovery");
 const db=supabase.createClient("https://qabbfadqecmtmywcsogr.supabase.co","sb_publishable_o2Kpq0a4G3galraJbaq8jA_2aDRW3JK");
 let mode="login";
 const roles={etudiant:"Élève ou étudiant",entreprise:"Entreprise",etablissement:"Établissement",admin:"Administrateur"};
 async function show(){
   const {data:{session}}=await db.auth.getSession();
+  if(recup&&session)return nouveau();
   return session?home(session.user):form();
 }
 async function form(){
@@ -35,9 +37,15 @@ async function form(){
   <div id="be"><label for="et">Établissement</label><select id="et"><option value="">Choisir plus tard</option>${et.map(e=>`<option value="${e.id}">${esc(e.nom)}</option>`).join("")}</select></div>`:""}
   <label for="em">E-mail</label><input id="em" type="email" required autocomplete="email">
   <label for="pw">Mot de passe</label><input id="pw" type="password" required minlength="8" autocomplete="${up?"new":"current"}-password">
+  ${up?`<details><summary>Vos données : à lire</summary><p>DjibStage est en phase de test. Nous enregistrons votre nom, votre e-mail et votre établissement, puis votre CV et votre lettre si vous postulez.</p><p>L'administrateur peut tout consulter. L'entreprise voit les candidatures reçues pour ses offres. Votre établissement voit vos candidatures, pas votre CV.</p><p>Vous pouvez demander à l'administrateur de supprimer votre compte et vos fichiers. Les mineurs doivent avoir l'accord d'un parent.</p></details>
+  <label><input type="checkbox" required style="width:auto"> J'ai lu et j'accepte.</label>`:""}
   <button>${up?"S'inscrire":"Se connecter"}</button>
+  ${up?"":`<button type="button" class="s" id="oub">Mot de passe oublié</button>`}
   <button type="button" class="s" id="sw">${up?"J'ai déjà un compte":"Créer un compte"}</button></form>`;
   $("sw").onclick=()=>{mode=up?"login":"signup";say();form()};
+  if(!up)$("oub").onclick=async()=>{const email=$("em").value.trim();if(!email)return say("Écrivez d'abord votre e-mail.");
+    const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:location.href.split("#")[0]});
+    say(error?"Erreur : "+error.message:"Si ce compte existe, un e-mail vient d'être envoyé.")};
   if(up)$("role").onchange=()=>$("be").hidden=$("role").value==="entreprise";
   $("f").onsubmit=async e=>{e.preventDefault();say("Patientez…");
     const email=$("em").value,password=$("pw").value;
@@ -47,6 +55,11 @@ async function form(){
     if(error)return say("Erreur : "+error.message);
     if(!data.session){mode="login";form();return say("Ouvrez l'e-mail de confirmation, puis connectez-vous.")}
     say();show()};
+}
+function nouveau(){
+  $("m").innerHTML=`<form class="c" id="np"><h2>Nouveau mot de passe</h2><label for="n1">Mot de passe (8 caractères minimum)</label><input id="n1" type="password" minlength="8" required autocomplete="new-password"><button>Enregistrer</button></form>`;
+  $("np").onsubmit=async e=>{e.preventDefault();const {data,error}=await db.auth.updateUser({password:$("n1").value});
+    if(error)return say("Erreur : "+error.message);say("Mot de passe changé.");history.replaceState(null,"",location.pathname);home(data.user)};
 }
 async function home(user){
   let {data:p,error}=await db.from("profils").select("*").eq("id",user.id).single();
