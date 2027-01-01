@@ -12,6 +12,7 @@ button{background:#076b7d;color:#fff;border:0;font-weight:600;margin-top:12px}bu
 </style></head><body><div class="w">
 <header><h1>Djib<span>Stage</span></h1>Stages et emplois à Djibouti</header>
 <div id="msg" role="status"></div><main id="m"><div class="c">Chargement…</div></main></div>
+<footer class="w" style="font-size:14px;overflow-wrap:anywhere">Contact et suppression de vos données : hassanlehhoumedhassanleh@gmail.com</footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
 <script>
 const $=i=>document.getElementById(i);
@@ -37,7 +38,7 @@ async function form(){
   <div id="be"><label for="et">Établissement</label><select id="et"><option value="">Choisir plus tard</option>${et.map(e=>`<option value="${e.id}">${esc(e.nom)}</option>`).join("")}</select></div>`:""}
   <label for="em">E-mail</label><input id="em" type="email" required autocomplete="email">
   <label for="pw">Mot de passe</label><input id="pw" type="password" required minlength="8" autocomplete="${up?"new":"current"}-password">
-  ${up?`<details><summary>Vos données : à lire</summary><p>DjibStage est en phase de test. Nous enregistrons votre nom, votre e-mail et votre établissement, puis votre CV et votre lettre si vous postulez.</p><p>L'administrateur peut tout consulter. L'entreprise voit les candidatures reçues pour ses offres. Votre établissement voit vos candidatures, pas votre CV.</p><p>Vous pouvez demander à l'administrateur de supprimer votre compte et vos fichiers. Les mineurs doivent avoir l'accord d'un parent.</p></details>
+  ${up?`<details><summary>Vos données : à lire</summary><p>DjibStage est en phase de test. Nous enregistrons votre nom, votre e-mail et votre établissement, puis votre CV et votre lettre si vous postulez.</p><p>L'administrateur peut tout consulter. L'entreprise voit les candidatures reçues pour ses offres. Votre établissement voit vos candidatures, pas votre CV.</p><p>Vous pouvez demander la suppression de votre compte et de vos fichiers en écrivant à hassanlehhoumedhassanleh@gmail.com. Les mineurs doivent avoir l'accord d'un parent.</p></details>
   <label><input type="checkbox" required style="width:auto"> J'ai lu et j'accepte.</label>`:""}
   <button>${up?"S'inscrire":"Se connecter"}</button>
   ${up?"":`<button type="button" class="s" id="oub">Mot de passe oublié</button>`}
